@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scan</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;padding:12px;max-width:480px;margin:auto;background:#fafafa}
+  h1{font-size:18px;margin:0 0 8px}
+  input,select,button{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin:4px 0}
+  button{border:0;border-radius:8px;background:#1a73e8;color:#fff}
+  button.alt{background:#666}
+  #reader{width:65%;margin:0 auto}
+  .row button{font-size:15px;padding:10px 4px}
+  .card{background:#fff;border:1px solid #ddd;border-radius:8px;padding:10px;margin:8px 0}
+  .bad{color:#b00020;font-weight:bold}
+  .ok{color:#0b7a2b;font-weight:bold}
+  .row{display:flex;gap:8px}
+  .hide{display:none}
+</style>
+</head>
+<body>
+<h1>SCAN <span id="tabNote"></span></h1>
+
+<div id="pinBox" class="card hide">
+  <input id="pin" type="password" placeholder="PIN (12+ characters)">
+  <button id="pinOk">OK</button>
+</div>
+
+<div id="picBox" class="card hide">
+  <select id="pic"></select>
+  <button id="picOk">START</button>
+</div>
+
+<div id="main" class="hide">
+  <select id="tab"></select>
+  <div class="row">
+    <button id="scanBtn">SCAN</button>
+    <button id="camBtn" class="alt">SWITCH CAM</button>
+    <button id="photoBtn" class="alt">PHOTO</button>
+  </div>
+  <input id="photo" type="file" accept="image/*" capture="environment" class="hide">
+
+  <div id="msg" class="card hide"></div>
+
+  <div id="form" class="card hide">
+    <div id="item"></div>
+    <input id="qty" type="number" inputmode="decimal" placeholder="Qty" step="any">
+    <input id="lot" placeholder="Lot / batch no.">
+    <input id="exp" type="date">
+    <button id="save">SAVE</button>
+  </div>
+
+  <div id="reader"></div>
+  <div class="row">
+    <input id="manual" placeholder="or type barcode" inputmode="numeric">
+    <button id="manualBtn" class="alt" style="width:90px">GO</button>
+  </div>
+</div>
+
+<script src="html5-qrcode.min.js"></script><!-- the scanner library, saved in the repo next to this file -->
+<script>
+// The script id comes from the link you share (page address + "#" + id), is saved on the phone, and is then removed from
+// the address bar. The public repo therefore holds no link to your sheet. Get the id from the Apps Script web app URL:
+// https://script.google.com/macros/s/<ID>/exec
+if (typeof Html5Qrcode === 'undefined') { document.body.textContent = 'Scanner file missing: upload html5-qrcode.min.js next to index.html.'; throw new Error('no scanner library'); }
+if (/^#[\w-]+$/.test(location.hash)) {
+  const id = location.hash.slice(1), old = localStorage.getItem('api');
+  // A link that swaps the saved script id would send the PIN elsewhere, so ask before replacing one.
+  if (!old || old === id || confirm('Replace the saved link (...' + old.slice(-4) + ') with a new one (...' + id.slice(-4) + ')? Only if your manager gave you this new link.')) localStorage.setItem('api', id);
+  history.replaceState(null, '', location.pathname + location.search);
+}
+const apiId = localStorage.getItem('api');
+const API_URL = 'https://script.google.com/macros/s/' + apiId + '/exec';
+const $ = id => document.getElementById(id);
+let pin = sessionStorage.getItem('pin') || '';
+let pic = '';
+let item = null;   // last looked-up item
+let busy = false;
+const CAM_KEY = 'cam';
+let camId = localStorage.getItem(CAM_KEY), cams = []; // camId = saved lens (deviceId); it is the default next time
+let saveId = null; // one id per save attempt, reused on retry so the server can drop a duplicate
+const scanner = new Html5Qrcode('reader', {
+  formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8,
+    Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E,
+    Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.CODE_39, Html5QrcodeSupportedFormats.ITF],
+  experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+});
+
+// text/plain keeps this a "simple" request, so the browser sends no CORS preflight (Apps Script can't answer one).
+async function api(body) {
+  const r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ pin, ...body }) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+
+function msg(text, cls) { const m = $('msg'); m.className = 'card ' + (cls || ''); m.textContent = text; }
+function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+async function init() {
+  $('pinBox').classList.add('hide');
+  try {
+    const t = await api({ action: 'tabs' });
+    $('tab').innerHTML = t.tabs.map(n => `<option>${esc(n)}</option>`).join('');
+    $('tab').value = t.current;
+    $('pic').innerHTML = t.pics.map(n => `<option>${esc(n)}</option>`).join('');
+    const p = sessionStorage.getItem('pic');
+    if (t.pics.includes(p) || !t.pics.length) enter(p || ''); else $('picBox').classList.remove('hide');
+  } catch (e) {
+    if (e.message === 'Wrong PIN') { sessionStorage.removeItem('pin'); pin = ''; } // keep the PIN on network errors
+    $('pin').value = pin; // after a network error, OK retries with the saved PIN
+    $('pinBox').classList.remove('hide');
+    alert(e.message);
+  }
+}
+
+// Like the PIN, the PIC is kept only while the tab is open.
+function enter(p) {
+  pic = p; sessionStorage.setItem('pic', p);
+  $('picBox').classList.add('hide');
+  $('tabNote').textContent = p ? '- ' + p : '';
+  $('main').classList.remove('hide');
+  startScan();
+}
+$('picOk').onclick = () => enter($('pic').value);
+
+const isBack = c => !/front/i.test(c.label);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function setCam(id) { if (id) { camId = id; localStorage.setItem(CAM_KEY, id); } }
+
+// Opens one lens and asks whether it can autofocus. Chrome on Android lists wide/macro lenses that cannot.
+async function hasAutofocus(id) {
+  const s = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: id } } });
+  let ok = false;
+  try { ok = (s.getVideoTracks()[0].getCapabilities().focusMode || []).includes('continuous'); } catch (e) {}
+  s.getTracks().forEach(t => t.stop());
+  await sleep(300); // Android needs a moment to free the camera before the next open
+  return ok;
+}
+
+// Lens: saved one, else the first back lens that reports autofocus, else the first back lens (SWITCH CAM picks another).
+// Must run while the scanner is stopped: a second open of the camera gives NotReadableError.
+async function pickCamera() {
+  if (camId) return;
+  cams = await Html5Qrcode.getCameras();
+  const back = cams.filter(isBack);
+  for (const c of back) { try { if (await hasAutofocus(c.id)) return setCam(c.id); } catch (e) {} }
+  setCam((back[0] || cams[0] || {}).id);
+}
+
+async function startScan() {
+  $('form').classList.add('hide'); item = null; busy = false; saveId = null;
+  msg('Point the camera at the barcode');
+  try {
+    await pickCamera();
+    const sel = camId ? { deviceId: { exact: camId } } : { facingMode: 'environment' };
+    const go = () => scanner.start(camId || sel, {
+      fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(h * 0.4) }),
+      videoConstraints: { ...sel, width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] }
+    }, onCode);
+    try { await go(); } catch (e) {
+      if (!/NotReadable/i.test(String(e))) throw e;
+      await sleep(500); await go(); // camera still busy: one retry
+    }
+  } catch (e) {
+    if (/Overconstrained|NotFound|constraint/i.test(String(e))) { camId = null; localStorage.removeItem(CAM_KEY); } // saved lens is gone: choose again next time
+    msg('Camera error: ' + e, 'bad');
+  }
+}
+
+async function onCode(text) {
+  if (busy) return;
+  busy = true;
+  try { await scanner.stop(); } catch (e) {}
+  lookup(text);
+}
+
+async function lookup(barcode) {
+  msg('Looking up ' + barcode + ' ...');
+  try {
+    const r = await api({ action: 'lookup', barcode });
+    if (!r.found) { msg('Barcode NOT FOUND: ' + barcode, 'bad'); busy = false; return; }
+    item = r; saveId = null;
+    $('item').innerHTML = `<b>${esc(r.name)}</b><br>${esc(r.code)} - ${esc(r.uom)}`;
+    ['qty', 'lot', 'exp'].forEach(i => $(i).value = '');
+    $('form').classList.remove('hide');
+    $('form').scrollIntoView();
+    msg('Found', 'ok');
+    $('qty').focus();
+  } catch (e) { msg(e.message, 'bad'); busy = false; }
+}
+
+$('save').onclick = async () => {
+  if (!item) return;
+  $('save').disabled = true;
+  saveId = saveId || crypto.randomUUID();
+  try {
+    const r = await api({ action: 'save', id: saveId, pic, tab: $('tab').value, code: item.code, uom: item.uom,
+      qty: $('qty').value, lot: $('lot').value, exp: $('exp').value });
+    await startScan();
+    msg(`Saved to ${r.tab} row ${r.row}`, 'ok');
+  } catch (e) { msg(e.message, 'bad'); }
+  $('save').disabled = false;
+};
+
+$('scanBtn').onclick = async () => { try { await scanner.stop(); } catch (e) {} startScan(); };
+$('camBtn').onclick = async () => {
+  try { await scanner.stop(); } catch (e) {}
+  await sleep(300);
+  try {
+    if (!cams.length) cams = await Html5Qrcode.getCameras(); // after stop(), so the camera is free
+    const pool = cams.filter(isBack).length ? cams.filter(isBack) : cams;
+    setCam(pool[(pool.findIndex(c => c.id === camId) + 1) % pool.length].id); // the lens you stop on is saved as the default
+    startScan();
+  } catch (e) { msg('Camera error: ' + e, 'bad'); }
+};
+// The phone's own camera app focuses properly; we then read the barcode from the photo.
+$('photoBtn').onclick = async () => { try { await scanner.stop(); } catch (e) {} $('photo').click(); };
+$('photo').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  busy = true; msg('Reading photo ...');
+  try { lookup(await scanner.scanFile(f, false)); }
+  catch (err) { msg('No barcode found in the photo. Retake it, or type the barcode.', 'bad'); busy = false; }
+};
+$('manualBtn').onclick = async () => {
+  const b = $('manual').value.trim(); if (!b) return;
+  try { await scanner.stop(); } catch (e) {}
+  busy = true; $('manual').value = ''; lookup(b);
+};
+$('pinOk').onclick = () => { pin = $('pin').value; sessionStorage.setItem('pin', pin); init(); };
+
+if (!apiId) { $('pinBox').innerHTML = 'Open the full link you were given (the one ending in #...).'; $('pinBox').classList.remove('hide'); }
+else if (pin) init(); else $('pinBox').classList.remove('hide');
+</script>
+</body>
+</html>
