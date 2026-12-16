@@ -44,6 +44,8 @@
 
   <div id="msg" class="card hide"></div>
 
+  <div id="choices" class="card hide"></div>
+
   <div id="form" class="card hide">
     <div id="item"></div>
     <input id="qty" type="number" inputmode="decimal" placeholder="Qty" step="any">
@@ -54,7 +56,7 @@
 
   <div id="reader"></div>
   <div class="row">
-    <input id="manual" placeholder="or type barcode" inputmode="numeric">
+    <input id="manual" placeholder="or type barcode / item code">
     <button id="manualBtn" class="alt" style="width:90px">GO</button>
   </div>
 </div>
@@ -151,7 +153,7 @@ async function pickCamera() {
 }
 
 async function startScan() {
-  $('form').classList.add('hide'); item = null; busy = false; saveId = null;
+  $('form').classList.add('hide'); $('choices').classList.add('hide'); item = null; busy = false; saveId = null;
   msg('Point the camera at the barcode');
   try {
     await pickCamera();
@@ -177,19 +179,29 @@ async function onCode(text) {
   lookup(text);
 }
 
-async function lookup(barcode) {
-  msg('Looking up ' + barcode + ' ...');
+async function lookup(text, manual) {
+  msg('Looking up ' + text + ' ...');
   try {
-    const r = await api({ action: 'lookup', barcode });
-    if (!r.found) { msg('Barcode NOT FOUND: ' + barcode, 'bad'); busy = false; return; }
-    item = r; saveId = null;
-    $('item').innerHTML = `<b>${esc(r.name)}</b><br>${esc(r.code)} - ${esc(r.uom)}`;
-    ['qty', 'lot', 'exp'].forEach(i => $(i).value = '');
-    $('form').classList.remove('hide');
-    $('form').scrollIntoView();
-    msg('Found', 'ok');
-    $('qty').focus();
+    const r = await api({ action: 'lookup', barcode: text, manual: !!manual });
+    if (!r.found) { msg((manual ? 'NOT FOUND (not a barcode or item code): ' : 'Barcode NOT FOUND: ') + text, 'bad'); busy = false; return; }
+    if (r.choices.length === 1) return pick(r.choices[0]);
+    // several matches (one code with several UOMs, or a barcode and an item code): the PA taps the one counted
+    $('choices').innerHTML = r.choices.map((c, i) => `<button class="alt" data-i="${i}">${esc(c.name)}<br>${esc(c.code)} - ${esc(c.uom)}</button>`).join('');
+    $('choices').onclick = e => { const b = e.target.closest('button'); if (b) pick(r.choices[+b.dataset.i]); };
+    $('choices').classList.remove('hide');
+    msg('Tap the item and UOM you counted');
   } catch (e) { msg(e.message, 'bad'); busy = false; }
+}
+
+function pick(r) {
+  item = r; saveId = null;
+  $('choices').classList.add('hide');
+  $('item').innerHTML = `<b>${esc(r.name)}</b><br>${esc(r.code)} - ${esc(r.uom)}`;
+  ['qty', 'lot', 'exp'].forEach(i => $(i).value = '');
+  $('form').classList.remove('hide');
+  $('form').scrollIntoView();
+  msg('Found', 'ok');
+  $('qty').focus();
 }
 
 $('save').onclick = async () => {
@@ -228,7 +240,7 @@ $('photo').onchange = async e => {
 $('manualBtn').onclick = async () => {
   const b = $('manual').value.trim(); if (!b) return;
   try { await scanner.stop(); } catch (e) {}
-  busy = true; $('manual').value = ''; lookup(b);
+  busy = true; $('manual').value = ''; lookup(b, true);
 };
 $('pinOk').onclick = () => { pin = $('pin').value; sessionStorage.setItem('pin', pin); init(); };
 
