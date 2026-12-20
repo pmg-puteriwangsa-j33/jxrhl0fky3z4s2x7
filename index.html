@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Limits where the page may load code from and send data to, so even a future page bug cannot send the PIN to another site.
+     'unsafe-inline' is needed because the page script is inline. If scanning stops working, check the browser console for "Content Security Policy". -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src https://script.google.com https://*.googleusercontent.com; base-uri 'self'; form-action 'none'">
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Scan</title>
@@ -67,14 +70,20 @@
 // the address bar. The public repo therefore holds no link to your sheet. Get the id from the Apps Script web app URL:
 // https://script.google.com/macros/s/<ID>/exec
 if (typeof Html5Qrcode === 'undefined') { document.body.textContent = 'Scanner file missing: upload html5-qrcode.min.js next to index.html.'; throw new Error('no scanner library'); }
-if (/^#[\w-]+$/.test(location.hash)) {
-  const id = location.hash.slice(1), old = localStorage.getItem('api');
-  // A link that swaps the saved script id would send the PIN elsewhere, so ask before replacing one.
-  if (!old || old === id || confirm('Replace the saved link (...' + old.slice(-4) + ') with a new one (...' + id.slice(-4) + ')? Only if your manager gave you this new link.')) localStorage.setItem('api', id);
-  history.replaceState(null, '', location.pathname + location.search);
+// Only YOUR script is accepted: the page keeps the SHA-256 hash of its id (a hash cannot be turned back into the id, so it
+// is safe in a public repo). A link with any other id is ignored, so nobody can trick a phone into sending the PIN elsewhere.
+// Make the hash:  printf '%s' '<ID>' | shasum -a 256   (use only the 64 hex characters)
+const ID_HASH = 'PASTE_SHA256_OF_YOUR_SCRIPT_ID_HERE';
+const sha_ = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(x => x.toString(16).padStart(2, '0')).join('');
+let apiId = null;
+async function setup() {
+  const fromLink = /^#[\w-]+$/.test(location.hash) ? location.hash.slice(1) : '';
+  if (fromLink) history.replaceState(null, '', location.pathname + location.search);
+  for (const id of [fromLink, localStorage.getItem('api')]) { // the link first, then the saved id (re-checked: phones may hold an old one)
+    if (id && await sha_(id) === ID_HASH) { apiId = id; localStorage.setItem('api', id); return; }
+  }
+  localStorage.removeItem('api');
 }
-const apiId = localStorage.getItem('api');
-const API_URL = 'https://script.google.com/macros/s/' + apiId + '/exec';
 const $ = id => document.getElementById(id);
 let pin = sessionStorage.getItem('pin') || '';
 let pic = '';
@@ -92,7 +101,7 @@ const scanner = new Html5Qrcode('reader', {
 
 // text/plain keeps this a "simple" request, so the browser sends no CORS preflight (Apps Script can't answer one).
 async function api(body) {
-  const r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ pin, ...body }) });
+  const r = await fetch('https://script.google.com/macros/s/' + apiId + '/exec', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ pin, ...body }) });
   const j = await r.json();
   if (j.error) throw new Error(j.error);
   return j;
@@ -244,8 +253,10 @@ $('manualBtn').onclick = async () => {
 };
 $('pinOk').onclick = () => { pin = $('pin').value; sessionStorage.setItem('pin', pin); init(); };
 
-if (!apiId) { $('pinBox').innerHTML = 'Open the full link you were given (the one ending in #...).'; $('pinBox').classList.remove('hide'); }
-else if (pin) init(); else $('pinBox').classList.remove('hide');
+setup().then(() => {
+  if (!apiId) { $('pinBox').innerHTML = 'Open the full link you were given (the one ending in #...). If you have it, it may be out of date: ask your manager.'; $('pinBox').classList.remove('hide'); }
+  else if (pin) init(); else $('pinBox').classList.remove('hide');
+});
 </script>
 </body>
 </html>
