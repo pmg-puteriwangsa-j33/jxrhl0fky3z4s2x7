@@ -51,6 +51,7 @@
     <input id="qty" type="number" inputmode="decimal" placeholder="Qty" step="any">
     <input id="lot" placeholder="Lot / batch no.">
     <input id="exp" type="date">
+    <div id="rb"></div>
     <button id="save">SAVE</button>
   </div>
 
@@ -199,11 +200,23 @@ async function lookup(text, manual) {
   } catch (e) { msg(e.message, 'bad'); busy = false; }
 }
 
+// Same rules as the RETURN column: 1st of the EXP month, minus n months (RBn) or plus n months (RAEn).
+function rbDate(rb, exp) {
+  const m = /^(RAE|RB)(\d+)$/.exec(rb);
+  if (!m || !exp) return '-';
+  const [y, mo] = exp.split('-').map(Number);
+  const d = new Date(Date.UTC(y, mo - 1 + (m[1] === 'RAE' ? 1 : -1) * m[2], 1));
+  return d.toISOString().slice(0, 10).split('-').reverse().join('/');
+}
+function showRb() { $('rb').textContent = `RB: ${item.rb}  |  RB date: ${rbDate(item.rb, $('exp').value)}`; }
+$('exp').oninput = showRb;
+
 function pick(r) {
   item = r; saveId = null;
   $('choices').classList.add('hide');
   $('item').innerHTML = `<b>${esc(r.name)}</b><br>${esc(r.code)} - ${esc(r.uom)}`;
   ['qty', 'lot', 'exp'].forEach(i => $(i).value = '');
+  showRb();
   $('form').classList.remove('hide');
   $('form').scrollIntoView();
   msg('Found', 'ok');
