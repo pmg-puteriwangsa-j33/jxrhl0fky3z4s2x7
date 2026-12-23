@@ -18,11 +18,9 @@
   .ok{color:#0b7a2b;font-weight:bold}
   .row{display:flex;gap:8px}
   .hide{display:none}
-  .date{position:relative;margin:4px 0}
-  .date div{font-size:18px;padding:10px;border:1px solid #767676;border-radius:2px;background:#fff}
-  .date div::after{content:'📅';float:right}
-  .date input{position:absolute;inset:0;height:100%;margin:0;opacity:0}
-  .date:focus-within div{outline:2px solid #1a73e8}
+  .date{position:relative}
+  .date #exp{position:absolute;inset:0;height:100%;margin:0;opacity:0}
+  .date:focus-within #expText{outline:2px solid #1a73e8}
   .tile{flex:1;margin:4px 0;padding:8px;border-radius:8px;background:#e8f0fe;text-align:center;font-size:12px;color:#555}
   .tile b{display:block;font-size:22px;color:#174ea6}
 </style>
@@ -58,7 +56,7 @@
     <input id="qty" type="number" inputmode="decimal" placeholder="Qty" step="any">
     <input id="lot" placeholder="Lot / batch no.">
     <div class="date">
-      <div id="expText"></div>
+      <input id="expText" placeholder="dd/mm/yyyy" readonly tabindex="-1" aria-hidden="true">
       <input id="exp" type="date" aria-label="Expiry date">
     </div>
     <div class="row">
@@ -223,7 +221,7 @@ function rbDate(rb, exp) {
 }
 function showRb() {
   const exp = $('exp').value;
-  $('expText').textContent = exp ? exp.split('-').reverse().join('/') : 'EXP: DD/MM/YYYY';
+  $('expText').value = exp.replace(/(\d+)-(\d+)-(\d+)/, '$3/$2/$1');
   $('rb').textContent = item.rb || '...';
   $('rbDate').textContent = rbDate(item.rb, exp);
 }
