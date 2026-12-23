@@ -18,6 +18,8 @@
   .ok{color:#0b7a2b;font-weight:bold}
   .row{display:flex;gap:8px}
   .hide{display:none}
+  .tile{flex:1;margin:4px 0;padding:8px;border-radius:8px;background:#e8f0fe;text-align:center;font-size:12px;color:#555}
+  .tile b{display:block;font-size:22px;color:#174ea6}
 </style>
 </head>
 <body>
@@ -51,7 +53,10 @@
     <input id="qty" type="number" inputmode="decimal" placeholder="Qty" step="any">
     <input id="lot" placeholder="Lot / batch no.">
     <input id="exp" type="date">
-    <div id="rb"></div>
+    <div class="row">
+      <div class="tile">RB<b id="rb"></b></div>
+      <div class="tile">RB DATE<b id="rbDate"></b></div>
+    </div>
     <button id="save">SAVE</button>
   </div>
 
@@ -208,7 +213,7 @@ function rbDate(rb, exp) {
   const d = new Date(Date.UTC(y, mo - 1 + (m[1] === 'RAE' ? 1 : -1) * m[2], 1));
   return d.toISOString().slice(0, 10).split('-').reverse().join('/');
 }
-function showRb() { $('rb').textContent = `RB: ${item.rb}  |  RB date: ${rbDate(item.rb, $('exp').value)}`; }
+function showRb() { $('rb').textContent = item.rb || '...'; $('rbDate').textContent = rbDate(item.rb, $('exp').value); }
 $('exp').oninput = showRb;
 
 function pick(r) {
@@ -217,6 +222,7 @@ function pick(r) {
   $('item').innerHTML = `<b>${esc(r.name)}</b><br>${esc(r.code)} - ${esc(r.uom)}`;
   ['qty', 'lot', 'exp'].forEach(i => $(i).value = '');
   showRb();
+  if (!r.rb) api({ action: 'rb', code: r.code }).then(j => j.rb, () => 'n/a').then(rb => { r.rb = rb; if (item === r) showRb(); });
   $('form').classList.remove('hide');
   $('form').scrollIntoView();
   msg('Found', 'ok');
@@ -227,12 +233,13 @@ $('save').onclick = async () => {
   if (!item) return;
   $('save').disabled = true;
   saveId = saveId || crypto.randomUUID();
+  const saved = item; // the PA may move on before the reply arrives
   try {
     const r = await api({ action: 'save', id: saveId, pic, tab: $('tab').value, code: item.code, uom: item.uom,
       qty: $('qty').value, lot: $('lot').value, exp: $('exp').value });
-    await startScan();
+    if (item === saved) await startScan(); // never clear the next item's form
     msg(`Saved to ${r.tab} row ${r.row}`, 'ok');
-  } catch (e) { msg(e.message, 'bad'); }
+  } catch (e) { msg(item === saved ? e.message : `NOT saved: ${saved.name}. ${e.message}`, 'bad'); }
   $('save').disabled = false;
 };
 
